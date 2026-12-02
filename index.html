@@ -97,6 +97,16 @@ h2 i { font-style: normal; font-weight: 700; letter-spacing: .08em; text-transfo
 .clock { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 14px; margin-top: 16px; letter-spacing: .1em; text-transform: uppercase; font-weight: 700; }
 .clock b { font: 400 30px/1 var(--display); color: var(--red); letter-spacing: .03em; font-variant-numeric: tabular-nums; }
 
+.av { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 46px; height: 46px; border: 3px solid var(--ink); background: var(--yellow); color: var(--ink);
+  overflow: hidden; font: 400 18px/1 var(--display); letter-spacing: .02em; }
+.av img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.av.sm { width: 26px; height: 26px; border-width: 2px; font-size: 11px; margin-right: 10px; vertical-align: -7px; }
+.av.lg { float: right; width: 58px; height: 58px; margin: 0 0 6px 10px; transform: rotate(4deg); }
+.av.xl { width: 92px; height: 92px; border-color: var(--yellow); font-size: 34px; }
+.row.last .av { border-color: #fff; }
+.row .name { display: flex; align-items: center; gap: 12px; }
+.row .name .tx { min-width: 0; }
+
 /* Season ledger */
 .ledger { overflow-x: auto; border: 4px solid var(--ink); background: var(--paper); }
 .ledger table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
@@ -121,6 +131,8 @@ footer { border-top: 6px solid var(--ink); padding-top: 12px; text-transform: up
   .row { grid-template-columns: 40px minmax(0, 1fr) 44px 44px 64px; gap: 2px 8px; padding-right: 10px; }
   .rank { font-size: 30px; } .name b { font-size: 18px; } .tot { font-size: 28px; } .wk { font-size: 13px; }
   .chip { display: none; }
+  .av { width: 34px; height: 34px; border-width: 2px; font-size: 13px; } .row .name { gap: 8px; }
+  .av.xl { width: 68px; height: 68px; } .av.lg { width: 48px; height: 48px; }
 }
 </style>
 </head>
@@ -176,7 +188,7 @@ function compute(d, firstWeek, span) {
   const cur = d.status.currentMatchupPeriod;
   const lastWeek = d.settings.scheduleSettings.matchupPeriodCount;
   const owners = Object.fromEntries((d.members || []).map(m => [m.id, m.firstName]));
-  const teams = d.teams.map(t => ({ id: t.id, name: t.name || t.abbrev, owner: owners[t.primaryOwner] || '' }));
+  const teams = d.teams.map(t => ({ id: t.id, name: t.name || t.abbrev, owner: owners[t.primaryOwner] || '', logo: String(t.logo || '').startsWith('https://') ? t.logo : '' }));
   const pts = {}, today = {}; // pts[week][teamId]; today[teamId] = points in the current scoring day
   for (const m of d.schedule) for (const side of [m.home, m.away]) {
     if (!side) continue;
@@ -215,6 +227,21 @@ function paintClock() {
 }
 setInterval(paintClock, 1000);
 
+// Team avatar: ESPN logo first; if ESPN refuses it (custom uploads need a login), try avatars/<teamId>.jpg from this site; else initials.
+const badSrc = new Set();
+function av(t, cls) {
+  const box = el('span', 'av ' + (cls || ''));
+  const srcs = [t.logo, `avatars/${t.id}.jpg`].filter(u => u && !badSrc.has(u));
+  const initials = () => { box.replaceChildren(); box.textContent = (t.name || '?').split(' ').filter(Boolean).slice(0, 2).map(w => w[0]).join('').toUpperCase(); };
+  const next = () => {
+    const src = srcs.shift(); if (!src) return initials();
+    const img = new Image(); img.alt = ''; img.referrerPolicy = 'no-referrer';
+    img.onerror = () => { badSrc.add(src); next(); };
+    img.src = src; box.replaceChildren(img);
+  };
+  next(); return box;
+}
+
 function fact(label, value, cls) { const d = el('div'); d.append(el('small', '', label), el('b', cls || '', value)); return d; }
 
 function render(r) {
@@ -236,6 +263,7 @@ function render(r) {
     // Wanted slab
     seat.className = 'slab';
     const facts = el('div', 'facts');
+    cb.losers.forEach(t => facts.append(av(t, 'xl')));
     facts.append(fact('Owner', ownersTxt || '?'), fact('Two-week total', fmt(cb.min)));
     if (cb.safe) facts.append(fact('Behind ' + cb.safe.name, '−' + fmt(cb.safe.total - cb.min), 'red'));
     const left = msToLock(lastWk - r.cur); lockAt = Date.now() + left;
@@ -265,7 +293,8 @@ function render(r) {
       if (isLast) b.append(el('span', 'chip', 'COOKED'));
       else if (t === cb.safe) b.append(el('span', 'chip', `SAFE BY ${fmt(t.total - cb.min)}`));
       const sm = el('small', '', t.owner + ' / '); sm.append(el('em', '', `+${fmt(t.today)} today`));
-      name.append(b, sm);
+      const txt = el('div', 'tx'); txt.append(b, sm);
+      name.append(av(t), txt);
       const bar = el('div', 'bar');
       t.byWeek.forEach(v => { const s = el('i'); s.style.width = ((v || 0) / max * 100).toFixed(1) + '%'; bar.append(s); });
       row.append(el('div', 'rank', String(i + 1).padStart(2, '0')), name, ...t.byWeek.map(v => el('div', 'wk', v == null ? '–' : fmt(v))), el('div', 'tot', fmt(t.total)), bar);
@@ -281,7 +310,7 @@ function render(r) {
   else {
     const stats = {};
     r.blocks.forEach(b => b.rows.forEach(t => {
-      const s = (stats[t.id] ||= { name: t.name, cells: [], lasts: 0, sum: 0 });
+      const s = (stats[t.id] ||= { id: t.id, name: t.name, logo: t.logo, cells: [], lasts: 0, sum: 0 });
       const low = t.total === b.min;
       s.cells.push({ v: t.total, low, live: !b.done }); if (b.done) { s.sum += t.total; s.n = (s.n || 0) + 1; if (low) s.lasts++; }
     }));
@@ -290,7 +319,8 @@ function render(r) {
     thead.append(hr);
     Object.values(stats).sort((a, b) => b.lasts - a.lasts || a.sum - b.sum).forEach(s => {
       const tr = el('tr');
-      tr.append(el('td', '', s.name), ...s.cells.map(c => el('td', (c.low ? 'low' : '') + (c.live ? ' live' : ''), fmt(c.v))),
+      const nm = el('td'); nm.append(av(s, 'sm'), s.name);
+      tr.append(nm, ...s.cells.map(c => el('td', (c.low ? 'low' : '') + (c.live ? ' live' : ''), fmt(c.v))),
         el('td', '', s.n ? fmt(Math.round(s.sum / s.n)) : '–'), el('td', 'n' + (s.lasts ? '' : ' zero'), s.lasts));
       tbody.append(tr);
     });
@@ -305,7 +335,7 @@ function render(r) {
     past.slice().reverse().forEach(b => b.losers.forEach(t => {
       count[t.name] = (count[t.name] || 0) + 1;
       const c = el('div', 'card'); const s = el('div', 's', fmt(t.total)); s.append(el('small', '', 'PTS'));
-      c.append(el('div', 'p', `Period ${b.n} / Week ${b.weeks.join(' + ')}`), el('b', '', t.name), el('small', '', t.owner), s, el('div', 'g', 'Guilty'));
+      c.append(av(t, 'lg'), el('div', 'p', `Period ${b.n} / Week ${b.weeks.join(' + ')}`), el('b', '', t.name), el('small', '', t.owner), s, el('div', 'g', 'Guilty'));
       grid.append(c);
     }));
     h.append(grid);
